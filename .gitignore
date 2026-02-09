@@ -1,0 +1,15 @@
+node_modules
+dist
+.turbo
+*.tsbuildinfo
+.env.local
+.env.production
+
+# Prisma
+apps/api/prisma/*.db
+
+# Build outputs
+apps/web/dist
+apps/api/dist
+apps/worker/dist
+packages/*/dist

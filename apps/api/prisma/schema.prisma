@@ -1,0 +1,386 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ──────────────────────────────────────────────
+
+enum ProjectRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+enum PaperSourceType {
+  UPLOAD
+  PMC
+  URL
+}
+
+enum PaperStatus {
+  NEW
+  FETCHING
+  QUICK_PARSE
+  STRUCTURE_PARSE
+  FIGURES
+  EMBEDDINGS
+  READY
+  ERROR
+}
+
+enum PaperFileKind {
+  MAIN_PDF
+  SUPPLEMENT
+  EXTRACTED_XML
+  IMAGE
+  TABLE
+  OTHER
+}
+
+enum SectionType {
+  ABSTRACT
+  INTRODUCTION
+  METHODS
+  RESULTS
+  DISCUSSION
+  CONCLUSION
+  REFERENCES
+  OTHER
+}
+
+enum AssistantMode {
+  HIGH_LEVEL
+  FIGURE_REVIEW
+  CONCEPT_BUILDER
+  REPORT_BUILDER
+}
+
+enum MessageRole {
+  SYSTEM
+  USER
+  ASSISTANT
+}
+
+enum ArtifactType {
+  PAPER_SUMMARY
+  FIGURE_WALKTHROUGH
+  CONCEPT_CARD
+  PROJECT_SUMMARY
+  REPORT_DRAFT
+}
+
+enum NoteSourceType {
+  SECTION
+  FIGURE
+  ASSISTANT_MESSAGE
+  CHUNK
+}
+
+enum ChunkSourceKind {
+  SECTION
+  FIGURE_CAPTION
+  TABLE
+  SUPPLEMENT
+  OTHER
+}
+
+enum EntityType {
+  GENE
+  PROTEIN
+  METHOD
+  DISEASE
+  COMPOUND
+  OTHER
+}
+
+enum RelationType {
+  INTERACTS_WITH
+  REGULATES
+  ASSOCIATED_WITH
+  NOT_RELATED
+  UNKNOWN
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+// ─── Models ─────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  ownedProjects Project[]          @relation("OwnedProjects")
+  memberships   ProjectMember[]
+  notes         Note[]
+  artifacts     Artifact[]
+  sessions      AssistantSession[]
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  ownerId     String
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner     User              @relation("OwnedProjects", fields: [ownerId], references: [id])
+  members   ProjectMember[]
+  papers    Paper[]
+  notes     Note[]
+  artifacts Artifact[]
+  sessions  AssistantSession[]
+}
+
+model ProjectMember {
+  id        String      @id @default(cuid())
+  projectId String
+  userId    String
+  role      ProjectRole
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+}
+
+model Paper {
+  id         String          @id @default(cuid())
+  projectId  String
+  title      String?
+  doi        String?
+  pmid       String?
+  pmcid      String?
+  sourceType PaperSourceType
+  status     PaperStatus     @default(NEW)
+  errorMsg   String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  project   Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  files     PaperFile[]
+  sections  PaperSection[]
+  figures   Figure[]
+  chunks    Chunk[]
+  entities  Entity[]
+  artifacts Artifact[]
+  jobs      JobRun[]
+  notes     Note[]
+  sessions  AssistantSession[]
+
+  @@index([projectId])
+}
+
+model PaperFile {
+  id         String       @id @default(cuid())
+  paperId    String
+  kind       PaperFileKind
+  storageKey String
+  filename   String
+  mimeType   String
+  size       Int
+  checksum   String?
+  createdAt  DateTime     @default(now())
+
+  paper Paper @relation(fields: [paperId], references: [id], onDelete: Cascade)
+
+  @@index([paperId])
+}
+
+model PaperSection {
+  id          String      @id @default(cuid())
+  paperId     String
+  sectionType SectionType
+  heading     String?
+  orderIndex  Int
+  text        String
+  pageStart   Int?
+  pageEnd     Int?
+  charStart   Int?
+  charEnd     Int?
+  createdAt   DateTime    @default(now())
+
+  paper  Paper   @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  chunks Chunk[]
+
+  @@index([paperId])
+}
+
+model Figure {
+  id          String   @id @default(cuid())
+  paperId     String
+  figureLabel String
+  captionText String?
+  imageKey    String?
+  pageNumber  Int?
+  bboxJson    Json?
+  createdAt   DateTime @default(now())
+
+  paper  Paper   @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  chunks Chunk[]
+
+  @@index([paperId])
+}
+
+model Chunk {
+  id         String          @id @default(cuid())
+  paperId    String
+  sectionId  String?
+  figureId   String?
+  sourceKind ChunkSourceKind
+  text       String
+  metadata   Json?
+  createdAt  DateTime        @default(now())
+
+  paper   Paper         @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  section PaperSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  figure  Figure?       @relation(fields: [figureId], references: [id], onDelete: SetNull)
+
+  @@index([paperId])
+}
+
+model Entity {
+  id            String     @id @default(cuid())
+  paperId       String
+  entityType    EntityType
+  canonicalName String
+  synonyms      Json?
+  evidence      Json?
+  createdAt     DateTime   @default(now())
+
+  paper          Paper            @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  relationsAsA   EntityRelation[] @relation("EntityA")
+  relationsAsB   EntityRelation[] @relation("EntityB")
+
+  @@unique([paperId, entityType, canonicalName])
+  @@index([paperId])
+}
+
+model EntityRelation {
+  id           String       @id @default(cuid())
+  paperId      String
+  entityAId    String
+  entityBId    String
+  relationType RelationType
+  evidence     Json?
+  createdAt    DateTime     @default(now())
+
+  entityA Entity @relation("EntityA", fields: [entityAId], references: [id], onDelete: Cascade)
+  entityB Entity @relation("EntityB", fields: [entityBId], references: [id], onDelete: Cascade)
+
+  @@index([paperId])
+}
+
+model Note {
+  id        String   @id @default(cuid())
+  projectId String
+  paperId   String?
+  userId    String
+  title     String?
+  content   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  paper   Paper?       @relation(fields: [paperId], references: [id], onDelete: SetNull)
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sources NoteSource[]
+
+  @@index([projectId])
+  @@index([paperId])
+}
+
+model NoteSource {
+  id         String         @id @default(cuid())
+  noteId     String
+  sourceType NoteSourceType
+  refId      String?
+  span       Json?
+  createdAt  DateTime       @default(now())
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([noteId])
+}
+
+model AssistantSession {
+  id        String        @id @default(cuid())
+  projectId String
+  paperId   String?
+  userId    String
+  mode      AssistantMode
+  storyState Json?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  project  Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  paper    Paper?             @relation(fields: [paperId], references: [id], onDelete: SetNull)
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages AssistantMessage[]
+
+  @@index([projectId])
+  @@index([paperId])
+}
+
+model AssistantMessage {
+  id         String      @id @default(cuid())
+  sessionId  String
+  role       MessageRole
+  content    String
+  citations  Json?
+  createdAt  DateTime    @default(now())
+
+  session AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+}
+
+model Artifact {
+  id        String       @id @default(cuid())
+  projectId String
+  paperId   String?
+  userId    String
+  type      ArtifactType
+  title     String
+  content   String
+  sources   Json?
+  version   Int          @default(1)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  paper   Paper?  @relation(fields: [paperId], references: [id], onDelete: SetNull)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([paperId])
+}
+
+model JobRun {
+  id        String    @id @default(cuid())
+  paperId   String
+  queue     String
+  jobName   String
+  status    JobStatus @default(QUEUED)
+  progress  Json?
+  error     Json?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  paper Paper @relation(fields: [paperId], references: [id], onDelete: Cascade)
+
+  @@index([paperId])
+}
